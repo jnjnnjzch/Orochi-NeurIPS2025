@@ -139,7 +139,7 @@ tifffile @ file:///work/perseverance-python-buildout/croot/tifffile_169886634157
 timm==1.0.11
 tokenizers==0.19.1
 tomlkit==0.12.0
-torch==2.4.1
+torch==2.8.0
 torchaudio==2.4.1
 torchmetrics @ file:///home/conda/feedstock_root/build_artifacts/torchmetrics_1735195057326/work
 torchvision==0.19.1
