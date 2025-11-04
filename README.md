@@ -7,7 +7,7 @@ Official Implementation for "Orochi: Versatile Biomedical Image Processor"
 
 You can clone this repo via git
 ```bash
-git clone git@github.com:jnjnnjzch/foundation-mamba-biomed.git
+git clone git@github.com:jnjnnjzch/Orochi-NeurIPS2025.git
 ```
 Then create the environment via this command:
 ```bash
