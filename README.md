@@ -77,3 +77,14 @@ You can run the codes in `./experiments/[2D or 3D]/scripts/[Task names]` folder 
 
 You can run the jupyter notebooks in `./experiments/[2D or 3D]/scripts/[Task names]` folder to evaluate the finetuned models.
 
+## Citation
+If you want to use our codes or data, please cite our paper.
+
+```bibtex
+@article{dai2025orochi,
+  title={Orochi: Versatile Biomedical Image Processor},
+  author={Dai, Gaole and Zhou, Chenghao and Zhou, Yu and Zhang, Rongyu and Zhang, Yuan and Hou, Chengkai and Huang, Tiejun and Chen, Jianxu and Zhang, Shanghang},
+  journal={arXiv preprint arXiv:2509.22583},
+  year={2025}
+}
+```

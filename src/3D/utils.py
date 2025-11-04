@@ -3,6 +3,8 @@ import numpy as np
 import torch.nn.functional as F
 import torch, sys
 from torch import nn
+import torch.distributed as dist
+from torch.optim.lr_scheduler import _LRScheduler, ReduceLROnPlateau
 import pystrum.pynd.ndutils as nd
 from scipy.ndimage import gaussian_filter
 
@@ -11,6 +13,90 @@ import numpy as np
 import torch
 import os
 import math
+import socket
+import shutil
+import glob
+
+def psnr(img1, img2, data_range=None):
+    """计算PSNR"""
+    if data_range is None:
+        data_range = max(img1.max(), img2.max()) - min(img1.min(), img2.min())
+    mse = np.mean((img1 - img2) ** 2)
+    if mse == 0:
+        return float('inf')
+    return 20 * np.log10(data_range) - 10 * np.log10(mse)
+
+def get_free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(('', 0))
+        return s.getsockname()[1]
+
+def setup(rank, world_size, port):
+    os.environ['MASTER_ADDR'] = '127.0.0.1'
+    os.environ['MASTER_PORT'] = str(port)
+    dist.init_process_group("nccl", rank=rank, world_size=world_size)
+
+def cleanup():
+    dist.destroy_process_group()
+
+class Logger(object):
+    def __init__(self, save_dir):
+        self.terminal = sys.stdout
+        if not os.path.exists(save_dir):
+            os.makedirs(save_dir)
+        self.log = open(os.path.join(save_dir, "logfile.log"), "a")
+
+    def write(self, message):
+        self.terminal.write(message)
+        self.log.write(message)
+        self.log.flush()
+
+    def flush(self):
+        self.terminal.flush()
+        self.log.flush()
+
+    def close(self):
+        self.log.close()
+
+
+def mk_grid_img(grid_step, line_thickness=1, grid_sz=(160, 192, 224)):
+    grid_img = np.zeros(grid_sz)
+    for j in range(0, grid_img.shape[1], grid_step):
+        grid_img[:, j+line_thickness-1, :] = 1
+    for i in range(0, grid_img.shape[2], grid_step):
+        grid_img[:, :, i+line_thickness-1] = 1
+    grid_img = grid_img[None, None, ...]
+    grid_img = torch.from_numpy(grid_img).cuda()
+    return grid_img
+
+class WarmupCosineSchedule(_LRScheduler):
+    def __init__(self, optimizer, warmup_steps, t_total, cycles=.5, last_epoch=-1, warmup_start_factor=0.01):
+        self.warmup_steps = warmup_steps
+        self.t_total = t_total
+        self.cycles = cycles
+        self.warmup_start_factor = warmup_start_factor
+        super(WarmupCosineSchedule, self).__init__(optimizer, last_epoch)
+
+    def get_lr(self):
+        if self.last_epoch < self.warmup_steps:
+            return [base_lr * ((self.warmup_start_factor - 1) * (self.warmup_steps - self.last_epoch) / self.warmup_steps + 1)
+                    for base_lr in self.base_lrs]
+        else:
+            progress = (self.last_epoch - self.warmup_steps) / (self.t_total - self.warmup_steps)
+            return [base_lr * (0.5 * (1. + math.cos(math.pi * float(self.cycles) * 2.0 * progress))) for base_lr in self.base_lrs]
+
+def save_checkpoint(state, config, is_best, save_dir='models', filename='checkpoint.pth.tar', max_model_num=4):
+    filepath = os.path.join(save_dir, filename)
+    torch.save(state, filepath)
+    if is_best:
+        shutil.copyfile(filepath, os.path.join(save_dir, 'model_best.pth.tar'))
+    all_checkpoints = glob.glob(os.path.join(save_dir, '*.pth.tar'))
+    all_checkpoints = [ckpt for ckpt in all_checkpoints if not ckpt.endswith('model_best.pth.tar')]
+    if len(all_checkpoints) > max_model_num:
+        oldest_file = min(all_checkpoints, key=os.path.getctime)
+        os.remove(oldest_file)
+
+        
 
 def visualize_logits(logits, output_folder=None, slice_idx=None, figsize=(20, 20), verbose=True):
     def print_dict_structure(d, indent=0):
@@ -550,3 +636,4 @@ def uceloss(errors, uncert, n_bins=15, outlier=0.0, range=None):
     prop_in_bin = torch.tensor(prop_in_bin_list, device=device)
 
     return uce, err_in_bin, avg_uncert_in_bin, prop_in_bin
+

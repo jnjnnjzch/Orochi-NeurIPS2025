@@ -5,6 +5,8 @@ import numpy as np
 from math import exp
 import math
 import torch.nn as nn
+import lpips
+from torchmetrics import Dice
 
 def gaussian(window_size, sigma):
     gauss = torch.Tensor([exp(-(x - window_size // 2) ** 2 / float(2 * sigma ** 2)) for x in range(window_size)])
@@ -74,9 +76,9 @@ def _ssim_3D(img1, img2, window, window_size, channel, size_average=True):
         return ssim_map.mean(1).mean(1).mean(1)
 
 
-class SSIM(torch.nn.Module):
+class SSIM2D(torch.nn.Module):
     def __init__(self, window_size=11, size_average=True):
-        super(SSIM, self).__init__()
+        super(SSIM2D, self).__init__()
         self.window_size = window_size
         self.size_average = size_average
         self.channel = 1
@@ -97,7 +99,7 @@ class SSIM(torch.nn.Module):
             self.window = window
             self.channel = channel
 
-        return _ssim(img1, img2, window, self.window_size, channel, self.size_average)
+        return 1-_ssim(img1, img2, window, self.window_size, channel, self.size_average)
 
 
 class SSIM3D(torch.nn.Module):
@@ -147,14 +149,198 @@ def ssim3D(img1, img2, window_size=11, size_average=True):
 
     return _ssim_3D(img1, img2, window, window_size, channel, size_average)
 
+class LogMSELoss(nn.Module):
+    def __init__(self, eps=1e-6):
+        super(LogMSELoss, self).__init__()
+        self.mse = nn.MSELoss()
+        self.eps = eps
 
-class Grad(torch.nn.Module):
+    def forward(self, input, target):
+        mse_loss = self.mse(input, target)
+        log_mse_loss = torch.log(mse_loss + self.eps)  
+        return log_mse_loss
+
+class LpipsLoss(nn.Module):
+    def __init__(self,net='vgg', use_gpu=True):
+        super(LpipsLoss, self).__init__()
+        self.lpips_loss = lpips.LPIPS(net=net)  
+        if use_gpu:
+            self.lpips_loss = self.lpips_loss.cuda()
+
+    def forward(self, input, target):
+        lpips_loss_value = self.lpips_loss(input, target)
+        return lpips_loss_value.mean()  
+    
+# class DiceLoss(nn.Module):
+#     def __init__(self):
+#         super(DiceLoss, self).__init__()
+#         self.metric = Dice()
+
+#     def forward(self, input, target):
+#         dice_loss_value =  1 - self.metric(input, target)
+#         return dice_loss_value
+
+class DiceLoss(nn.Module):
+    def __init__(self, smooth=1e-6):
+        super().__init__()
+        self.smooth = smooth
+
+    def forward(self, input, target):
+        input = input.float()
+        # input = torch.softmax(input, dim=1)
+        # input = torch.sigmoid(input)
+        target = target.float()
+
+        intersection = (input * target).sum()
+        total_area = input.sum() + target.sum()
+
+        dice = (2. * intersection + self.smooth) / (total_area + self.smooth)
+
+        return 1 - dice
+
+class S3IMLoss(nn.Module):
+    def __init__(self, B: int = 1024, M: int = 10, window_size: int = 4):
+        super().__init__()
+        self.B = B
+        self.M = M
+        self.window_size = window_size
+        
+        self.patch_dim = int(B**0.5)
+        if self.patch_dim * self.patch_dim != B:
+            raise ValueError(f"B (number of sampled pixels) should be a squared number, yet we get {B}")
+
+    def forward(self, input: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        n_batch, n_channels, height, width = input.shape
+        input_flat = input.view(n_batch * n_channels, height * width)
+        target_flat = target.view(n_batch * n_channels, height * width)
+        
+        num_pixels_per_image = height * width
+        
+        ssim_values = []
+        
+        window = create_window(self.window_size, 1).to(input.device)
+
+        for _ in range(self.M):
+            rand_indices = torch.randperm(num_pixels_per_image, device=input.device)[:self.B]
+            
+            sampled_input = torch.index_select(input_flat, 1, rand_indices)
+            sampled_target = torch.index_select(target_flat, 1, rand_indices)
+            
+            input_patch = sampled_input.view(n_batch * n_channels, 1, self.patch_dim, self.patch_dim)
+            target_patch = sampled_target.view(n_batch * n_channels, 1, self.patch_dim, self.patch_dim)
+
+            ssim_val = _ssim(input_patch, target_patch, window, self.window_size, channel=1, size_average=True)
+            ssim_values.append(ssim_val)
+            
+        avg_s3im = torch.mean(torch.stack(ssim_values))
+        
+        return 1.0 - avg_s3im
+
+class S3IMLossStitched(nn.Module):
+    """
+    S3IM Loss, a variant where the input is a batch of pre-divided patches.
+    The loss function randomly selects a subset of these patches, stitches them
+    into a pseudo-image, and computes SSIM.
+    """
+    def __init__(self, patches_to_stitch: int = 16, M: int = 10, window_size: int = 4):
+        super().__init__()
+        self.patches_to_stitch = patches_to_stitch
+        self.M = M
+        self.window_size = window_size
+        
+        self.grid_dim = int(self.patches_to_stitch**0.5)
+        if self.grid_dim * self.grid_dim != self.patches_to_stitch:
+            raise ValueError(f"patches_to_stitch should be a squared number, yet we get {self.patches_to_stitch}")
+
+    def forward(self, input: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+
+        num_available_patches, n_channels, patch_h, patch_w = input.shape
+        
+        if num_available_patches < self.patches_to_stitch:
+            raise ValueError(f" num_available_patche ({num_available_patches}) is less than self.patches_to_stitch ({self.patches_to_stitch})")
+
+        ssim_values = []
+        
+        window = create_window(self.window_size, 1).to(input.device)
+
+        for _ in range(self.M):
+            rand_indices = torch.randperm(num_available_patches, device=input.device)[:self.patches_to_stitch]
+            
+            selected_input_patches = input[rand_indices] 
+            selected_target_patches = target[rand_indices]
+
+
+            list_of_input_patches = torch.chunk(selected_input_patches, chunks=self.patches_to_stitch, dim=0)
+            list_of_target_patches = torch.chunk(selected_target_patches, chunks=self.patches_to_stitch, dim=0)
+
+            input_rows = [torch.cat(list_of_input_patches[i*self.grid_dim : (i+1)*self.grid_dim], dim=3) for i in range(self.grid_dim)]
+            target_rows = [torch.cat(list_of_target_patches[i*self.grid_dim : (i+1)*self.grid_dim], dim=3) for i in range(self.grid_dim)]
+            
+            stitched_input = torch.cat(input_rows, dim=2)
+            stitched_target = torch.cat(target_rows, dim=2)
+
+
+            stitched_input_reshaped = stitched_input.view(n_channels, 1, 
+                                                          self.grid_dim * patch_h, 
+                                                          self.grid_dim * patch_w)
+            stitched_target_reshaped = stitched_target.view(n_channels, 1, 
+                                                            self.grid_dim * patch_h, 
+                                                            self.grid_dim * patch_w)
+
+            ssim_val = _ssim(stitched_input_reshaped, stitched_target_reshaped, 
+                             window, self.window_size, channel=1, size_average=True)
+            ssim_values.append(ssim_val)
+            
+        avg_s3im = torch.mean(torch.stack(ssim_values))
+        
+        return 1.0 - avg_s3im
+
+class RangeInvariantPSNRLoss(nn.Module):
+
+    def __init__(self, eps=1e-8):
+        super().__init__()
+        self.eps = eps
+
+    def _zero_mean(self, x: torch.Tensor) -> torch.Tensor:
+        return x - torch.mean(x, dim=1, keepdim=True)
+
+    def _fix_range(self, gt: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+        a = torch.sum(gt * x, dim=1, keepdim=True) / (torch.sum(x * x, dim=1, keepdim=True) + self.eps)
+        return x * a
+
+    def _fix(self, gt: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+        gt_ = self._zero_mean(gt)
+        return self._fix_range(gt_, self._zero_mean(x))
+    
+    def _psnr_internal(self, gt: torch.Tensor, pred: torch.Tensor, range_: torch.Tensor) -> torch.Tensor:
+        mse = torch.mean((gt - pred) ** 2, dim=1)
+        return 20 * torch.log10(range_ / torch.sqrt(mse + self.eps))
+        
+    def forward(self, input: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+
+        assert len(input.shape) > 1, "Input tensor must have at least 2 dimensions"
+        original_shape = input.shape
+        input_flat = input.view(original_shape[0], -1)
+        target_flat = target.view(original_shape[0], -1)
+
+        target_std = torch.std(target_flat, dim=1, keepdim=True)
+        gt_ = self._zero_mean(target_flat) / (target_std + self.eps)
+        
+        pred_fixed = self._fix(gt_, input_flat)
+
+        ra = (torch.max(target_flat, dim=1).values - torch.min(target_flat, dim=1).values) / (target_std.squeeze() + self.eps)
+        
+        psnr = self._psnr_internal(gt_, pred_fixed, ra)
+
+        return -psnr.mean()    
+
+class Grad2d(torch.nn.Module):
     """
     N-D gradient loss.
     """
 
     def __init__(self, penalty='l1', loss_mult=None):
-        super(Grad, self).__init__()
+        super(Grad2d, self).__init__()
         self.penalty = penalty
         self.loss_mult = loss_mult
 
