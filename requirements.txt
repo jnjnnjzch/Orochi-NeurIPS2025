@@ -23,7 +23,7 @@ executing @ file:///home/conda/feedstock_root/build_artifacts/executing_17252144
 fastapi==0.115.2
 ffmpy==0.4.0
 filelock @ file:///work/perseverance-python-buildout/croot/filelock_1701733993137/work
-fonttools==4.54.1
+fonttools==4.61.0
 fsspec==2024.9.0
 future==1.0.0
 fvcore==0.1.5.post20221221
