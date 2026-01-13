@@ -68,7 +68,7 @@ mkl-service==2.4.0
 mkl_fft @ file:///croot/mkl_fft_1725370245198/work
 mkl_random @ file:///croot/mkl_random_1725370241878/work
 ml_collections==0.1.1
-monai==1.4.0
+monai==1.5.1
 mpmath @ file:///work/perseverance-python-buildout/croot/mpmath_1698864994882/work
 natsort @ file:///tmp/build/80754af9/natsort_1611692802956/work
 nest_asyncio @ file:///home/conda/feedstock_root/build_artifacts/nest-asyncio_1705850609492/work
