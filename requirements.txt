@@ -159,6 +159,6 @@ wandb==0.18.5
 wcwidth @ file:///home/conda/feedstock_root/build_artifacts/wcwidth_1704731205417/work
 websockets==12.0
 Werkzeug @ file:///croot/werkzeug_1716533313107/work
-wheel==0.44.0
+wheel==0.46.2
 yacs==0.1.8
 zipp @ file:///home/conda/feedstock_root/build_artifacts/zipp_1726248574750/work
