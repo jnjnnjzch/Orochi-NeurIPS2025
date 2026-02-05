@@ -104,7 +104,7 @@ PySocks @ file:///work/perseverance-python-buildout/croot/pysocks_1698845478203/
 pystrum==0.4
 pytest==8.4.1
 python-dateutil==2.9.0.post0
-python-multipart==0.0.12
+python-multipart==0.0.22
 pytz==2024.2
 PyYAML @ file:///work/perseverance-python-buildout/croot/pyyaml_1698849903511/work
 pyzmq @ file:///croot/pyzmq_1705605076900/work
