@@ -90,7 +90,7 @@ platformdirs @ file:///home/conda/feedstock_root/build_artifacts/platformdirs_17
 pluggy==1.6.0
 portalocker==3.1.1
 prompt_toolkit @ file:///home/conda/feedstock_root/build_artifacts/prompt-toolkit_1718047967974/work
-protobuf==4.25.3
+protobuf==5.29.6
 psutil @ file:///work/perseverance-python-buildout/croot/psutil_1698863411559/work
 ptyprocess @ file:///home/conda/feedstock_root/build_artifacts/ptyprocess_1609419310487/work/dist/ptyprocess-0.7.0-py2.py3-none-any.whl
 pure_eval @ file:///home/conda/feedstock_root/build_artifacts/pure_eval_1721585709575/work
